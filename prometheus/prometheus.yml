@@ -1,0 +1,27 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  # Workers: Docker DNS returns one address per replica of the "worker" service.
+  - job_name: quake_worker
+    dns_sd_configs:
+      - names: ["worker"]
+        type: A
+        port: 8001
+        refresh_interval: 10s
+
+  # The ingestor is too short-lived to scrape, so it pushes here.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]
+
+  # Queue depth, dead-letter queue size etc. come straight from RabbitMQ.
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

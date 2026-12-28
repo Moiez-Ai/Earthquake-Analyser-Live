@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Earthquake Analyser Live</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+    --micro: #98a2b3; --minor: #4c9a6a; --light: #d9a521; --moderate: #e07b2a;
+    --strong: #d63b3b; --major: #8b1d5e; --accent: #2f5bd8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151c; --card: #1b1f29; --text: #e8ebf2; --muted: #98a2b3; --line: #2b3140; --accent: #6c8cff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 13px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+           background: var(--card); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #status { padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; color: #fff; background: var(--muted); }
+  #status.live { background: var(--minor); }
+  #status.paused { background: var(--light); }
+  #status.offline { background: var(--strong); }
+  main { padding: 16px 20px 40px; max-width: 1300px; margin: 0 auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile, .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .tile .n { font-size: 24px; font-weight: 700; }
+  .tile .l { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.mag { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .table-wrap { max-height: 520px; overflow: auto; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; color: #fff; }
+  .sev-micro { background: var(--micro); } .sev-minor { background: var(--minor); }
+  .sev-light { background: var(--light); } .sev-moderate { background: var(--moderate); }
+  .sev-strong { background: var(--strong); } .sev-major { background: var(--major); }
+  .src { color: var(--muted); font-size: 12px; }
+  tr.fresh td { animation: flash 3s ease-out; }
+  @keyframes flash { from { background: rgba(47, 91, 216, .22); } to { background: transparent; } }
+  .alert { padding: 8px 10px; border-left: 4px solid var(--light); background: var(--bg); border-radius: 4px; margin-bottom: 8px; }
+  .alert.high { border-left-color: var(--strong); }
+  .alert small { color: var(--muted); display: block; }
+  #log { max-height: 190px; overflow: auto; font-size: 12px; color: var(--muted); }
+  #log div { padding: 2px 0; border-bottom: 1px dashed var(--line); }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  #alerts { max-height: 300px; overflow: auto; }
+  svg { width: 100%; height: auto; background: var(--bg); border-radius: 6px; display: block; }
+  .mapbtns { display: flex; gap: 6px; margin-bottom: 8px; }
+  .empty { color: var(--muted); padding: 10px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex; gap:12px; align-items:center">
+    <h1>Earthquake Analyser Live</h1>
+    <span id="status">connecting</span>
+  </div>
+  <div class="controls">
+    <button id="btn-drill">Drop drill file</button>
+    <button id="btn-pause">Pause stream</button>
+    <button id="btn-cut">Cut connection</button>
+  </div>
+</header>
+
+<main>
+  <section class="tiles">
+    <div class="tile"><div class="n" id="t-total">-</div><div class="l">events stored</div></div>
+    <div class="tile"><div class="n" id="t-24h">-</div><div class="l">in the last 24 h</div></div>
+    <div class="tile"><div class="n" id="t-big">-</div><div class="l">biggest magnitude</div></div>
+    <div class="tile"><div class="n" id="t-alerts">-</div><div class="l">alerts</div></div>
+    <div class="tile"><div class="n" id="t-batch" style="font-size:16px; padding-top:8px">-</div><div class="l">last batch received</div></div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Recent earthquakes</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Mag</th><th>Severity</th><th>Place</th><th>Depth</th><th>Source</th></tr></thead>
+          <tbody id="quakes"></tbody>
+        </table>
+      </div>
+      <div id="quakes-empty" class="empty">Waiting for data. The first batch can take a minute.</div>
+    </section>
+
+    <div class="side">
+      <section class="card">
+        <h2>Alerts</h2>
+        <div id="alerts"></div>
+        <div id="alerts-empty" class="empty">No alerts yet.</div>
+      </section>
+
+      <section class="card">
+        <h2>Where (last 100 events)</h2>
+        <div class="mapbtns">
+          <button id="view-world" class="on">World</button>
+          <button id="view-region">Pakistan region</button>
+        </div>
+        <svg id="map" viewBox="0 0 360 180"></svg>
+        <div class="src" style="margin-top:6px">Plain latitude / longitude plot, no base map. The dashed box is the "near Pakistan" area.</div>
+      </section>
+
+      <section class="card">
+        <h2>Pipeline activity</h2>
+        <div id="log"></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+// ---------------------------------------------------------------- state
+const MAX_ROWS = 100;
+const quakes = new Map();      // "source|event_id" -> quake
+const freshKeys = new Set();   // rows to flash
+let alertsList = [];
+let socket = null;
+let paused = false;
+let pending = [];              // messages that arrived while paused
+let cut = false;               // true when the user pressed "Cut connection"
+let retryDelay = 1000;
+let retryTimer = null;
+let statsTimer = null;
+let mapView = "world";
+
+const $ = (id) => document.getElementById(id);
+
+// Helper that builds elements with textContent. The place names come from
+// outside agencies, so they are never put into the page as HTML.
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function setStatus() {
+  const s = $("status");
+  if (cut) { s.textContent = "connection cut"; s.className = "offline"; }
+  else if (!socket || socket.readyState !== WebSocket.OPEN) { s.textContent = "reconnecting"; s.className = "offline"; }
+  else if (paused) { s.textContent = "paused"; s.className = "paused"; }
+  else { s.textContent = "live"; s.className = "live"; }
+
+  $("btn-pause").textContent = paused
+    ? "Resume stream" + (pending.length ? " (" + pending.length + " waiting)" : "")
+    : "Pause stream";
+  $("btn-pause").classList.toggle("on", paused);
+  $("btn-cut").textContent = cut ? "Reconnect" : "Cut connection";
+  $("btn-cut").classList.toggle("on", cut);
+}
+
+function addLog(text) {
+  const line = el("div", "", new Date().toLocaleTimeString() + "  " + text);
+  const box = $("log");
+  box.prepend(line);
+  while (box.children.length > 40) box.lastChild.remove();
+}
+
+// ---------------------------------------------------------------- rendering
+function renderQuakes() {
+  const list = [...quakes.values()]
+    .sort((a, b) => new Date(b.event_time) - new Date(a.event_time))
+    .slice(0, MAX_ROWS);
+
+  const body = $("quakes");
+  body.replaceChildren();
+  for (const q of list) {
+    const row = document.createElement("tr");
+    if (freshKeys.has(q.source + "|" + q.event_id)) row.className = "fresh";
+
+    const sev = el("span", "badge sev-" + q.severity, q.severity);
+    const sevCell = document.createElement("td");
+    sevCell.append(sev);
+
+    const placeText = (q.place || "unknown") + (q.near_pakistan ? "  (near Pakistan)" : "");
+    const depthText = q.depth_km == null ? "-" : Math.round(q.depth_km) + " km";
+
+    row.append(
+      el("td", "", fmtTime(q.event_time)),
+      el("td", "mag", Number(q.magnitude).toFixed(1)),
+      sevCell,
+      el("td", "", placeText),
+      el("td", "", depthText),
+      el("td", "src", q.source)
+    );
+    body.append(row);
+  }
+  freshKeys.clear();
+  $("quakes-empty").style.display = list.length ? "none" : "block";
+  renderMap(list);
+}
+
+function renderAlerts() {
+  const box = $("alerts");
+  box.replaceChildren();
+  for (const a of alertsList.slice(0, 30)) {
+    const item = el("div", "alert " + a.level);
+    item.append(el("strong", "", a.level.toUpperCase() + "  "), document.createTextNode(a.message));
+    item.append(el("small", "", fmtTime(a.created_at) + "  -  " + a.source));
+    box.append(item);
+  }
+  $("alerts-empty").style.display = alertsList.length ? "none" : "block";
+}
+
+function renderMap(list) {
+  const svg = $("map");
+  const NS = "http://www.w3.org/2000/svg";
+  svg.replaceChildren();
+  const zoomed = mapView === "region";
+  svg.setAttribute("viewBox", zoomed ? "55 48 30 22" : "0 0 360 180");
+  const k = zoomed ? 0.12 : 1;          // dot size factor, the zoomed view is ~12x bigger
+  const strokeW = zoomed ? 0.06 : 0.4;
+
+  // x = lon + 180, y = 90 - lat
+  const lineAttrs = { stroke: "currentColor", "stroke-opacity": 0.12, "stroke-width": strokeW };
+  const step = zoomed ? 5 : 30;
+  for (let lon = -180; lon <= 180; lon += step) {
+    const l = document.createElementNS(NS, "line");
+    for (const [n, v] of Object.entries({ x1: lon + 180, x2: lon + 180, y1: 0, y2: 180, ...lineAttrs })) l.setAttribute(n, v);
+    svg.append(l);
+  }
+  for (let lat = -90; lat <= 90; lat += step) {
+    const l = document.createElementNS(NS, "line");
+    for (const [n, v] of Object.entries({ x1: 0, x2: 360, y1: 90 - lat, y2: 90 - lat, ...lineAttrs })) l.setAttribute(n, v);
+    svg.append(l);
+  }
+
+  // the "near Pakistan" box (same numbers as worker/transform.py)
+  const box = document.createElementNS(NS, "rect");
+  for (const [n, v] of Object.entries({
+    x: 60.8 + 180, y: 90 - 37.2, width: 77.9 - 60.8, height: 37.2 - 23.5,
+    fill: "none", stroke: "#2f5bd8", "stroke-width": strokeW * 2, "stroke-dasharray": zoomed ? "0.5 0.4" : "3 2",
+  })) box.setAttribute(n, v);
+  svg.append(box);
+
+  const colors = { micro: "#98a2b3", minor: "#4c9a6a", light: "#d9a521", moderate: "#e07b2a", strong: "#d63b3b", major: "#8b1d5e" };
+  for (const q of list.slice(0, 100)) {
+    const c = document.createElementNS(NS, "circle");
+    const title = document.createElementNS(NS, "title");
+    title.textContent = "M" + Number(q.magnitude).toFixed(1) + "  " + (q.place || "");
+    c.append(title);
+    for (const [n, v] of Object.entries({
+      cx: q.lon + 180, cy: 90 - q.lat, r: (0.8 + q.magnitude * 0.45) * k,
+      fill: colors[q.severity] || "#888", "fill-opacity": 0.75, stroke: "#fff", "stroke-width": strokeW,
+    })) c.setAttribute(n, v);
+    svg.append(c);
+  }
+}
+
+function renderStats(s) {
+  $("t-total").textContent = s.total;
+  $("t-24h").textContent = s.last_24h;
+  $("t-big").textContent = s.biggest == null ? "-" : Number(s.biggest).toFixed(1);
+  $("t-alerts").textContent = s.alerts;
+  $("t-batch").textContent = s.last_batch_at ? fmtTime(s.last_batch_at) : "-";
+}
+
+// ---------------------------------------------------------------- data
+async function getJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + " -> " + res.status);
+  return res.json();
+}
+
+async function loadStats() {
+  try { renderStats(await getJson("/api/stats")); } catch (e) { /* the next event will try again */ }
+}
+
+function loadStatsSoon() {          // several events in a row should only cause one request
+  clearTimeout(statsTimer);
+  statsTimer = setTimeout(loadStats, 500);
+}
+
+// Fills the page from the database. Used at the start and after a reconnect,
+// so events that were missed while offline still show up.
+async function loadSnapshot() {
+  try {
+    const [q, a] = await Promise.all([getJson("/api/quakes?limit=" + MAX_ROWS), getJson("/api/alerts?limit=30")]);
+    for (const row of q) quakes.set(row.source + "|" + row.event_id, row);
+    alertsList = a;
+    renderQuakes();
+    renderAlerts();
+    loadStats();
+  } catch (e) {
+    addLog("could not load data from the API: " + e.message);
+  }
+}
+
+function applyEvent(ev) {
+  if (ev.type !== "batch") return;
+  for (const q of ev.quakes) {
+    const key = q.source + "|" + q.event_id;
+    quakes.set(key, q);
+    freshKeys.add(key);
+  }
+  for (const a of ev.alerts) alertsList.unshift(a);
+  addLog(ev.source + " batch: " + ev.rows_written + " new or changed, " + ev.rows_rejected + " rejected");
+  renderQuakes();
+  renderAlerts();
+  loadStatsSoon();
+}
+
+// ---------------------------------------------------------------- websocket
+function connect() {
+  clearTimeout(retryTimer);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  socket = new WebSocket(proto + "://" + location.host + "/ws");
+
+  socket.onopen = () => {
+    retryDelay = 1000;
+    addLog("connected");
+    loadSnapshot();          // fill any gap from the time we were offline
+    setStatus();
+  };
+
+  socket.onmessage = (msg) => {
+    let ev;
+    try { ev = JSON.parse(msg.data); } catch (e) { return; }
+    if (ev.type === "hello" || ev.type === "pong") return;
+    if (paused) { pending.push(ev); setStatus(); return; }
+    applyEvent(ev);
+  };
+
+  socket.onclose = () => {
+    setStatus();
+    if (cut) return;         // the user did this on purpose, do not reconnect
+    addLog("connection lost, retrying in " + retryDelay / 1000 + " s");
+    retryTimer = setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 10000);
+  };
+
+  socket.onerror = () => socket.close();
+}
+
+setInterval(() => {          // keeps the connection from being closed for being idle
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send("ping");
+}, 25000);
+
+// ---------------------------------------------------------------- buttons
+$("btn-drill").onclick = async () => {
+  try {
+    const res = await fetch("/api/demo/drill", { method: "POST" });
+    const data = await res.json();
+    addLog("drill file dropped (" + data.files[0] + "). The ingestor checks the inbox every minute.");
+  } catch (e) {
+    addLog("could not drop a drill file: " + e.message);
+  }
+};
+
+$("btn-pause").onclick = () => {
+  paused = !paused;
+  if (!paused) {             // resume: show everything that came in meanwhile
+    const waiting = pending;
+    pending = [];
+    waiting.forEach(applyEvent);
+    addLog("stream resumed (" + waiting.length + " queued events applied)");
+  } else {
+    addLog("stream paused, new events are kept in the background");
+  }
+  setStatus();
+};
+
+$("btn-cut").onclick = () => {
+  cut = !cut;
+  if (cut) {
+    addLog("connection cut by you");
+    clearTimeout(retryTimer);
+    if (socket) socket.close();
+  } else {
+    addLog("reconnecting");
+    retryDelay = 1000;
+    connect();
+  }
+  setStatus();
+};
+
+function setView(view) {
+  mapView = view;
+  $("view-world").classList.toggle("on", view === "world");
+  $("view-region").classList.toggle("on", view === "region");
+  renderQuakes();
+}
+$("view-world").onclick = () => setView("world");
+$("view-region").onclick = () => setView("region");
+
+// ---------------------------------------------------------------- start
+setStatus();
+loadSnapshot();
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,141 @@
+apiVersion: 1
+
+# Three alert rules. Every rule has the same three steps:
+#   A  the Prometheus query
+#   B  reduce the result to one number
+#   C  compare that number with a limit (the rule fires when C is true)
+
+groups:
+  - orgId: 1
+    name: pipeline-health
+    folder: Earthquake Analyser
+    interval: 10s
+    rules:
+
+      # ---- WorkerDown ------------------------------------------------------
+      # A dead container disappears from Docker DNS, so we compare the workers up
+      # now with the most seen in the last 10 minutes. Scaling down on purpose
+      # also fires it, until the 10 minutes pass.
+      - uid: quake-worker-down
+        title: WorkerDown
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max_over_time((count(up{job="quake_worker"} == 1))[10m:10s]) - (count(up{job="quake_worker"} == 1) or vector(0))
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              datasource: { type: __expr__, uid: __expr__ }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              datasource: { type: __expr__, uid: __expr__ }
+        noDataState: OK
+        execErrState: Error
+        for: 30s
+        annotations:
+          summary: "Fewer workers are up than before"
+          description: "Prometheus can reach fewer workers than in the last 10 minutes. Check: docker compose ps worker"
+        labels:
+          severity: critical
+
+      # ---- QueueBacklog ----------------------------------------------------
+      # More than 20 batches waiting in the main queue for 2 minutes in a row.
+      - uid: quake-queue-backlog
+        title: QueueBacklog
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(rabbitmq_queue_messages{queue="quake.batches"}) or vector(0)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              datasource: { type: __expr__, uid: __expr__ }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [20] }
+              datasource: { type: __expr__, uid: __expr__ }
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "More than 20 batches are waiting in the queue"
+          description: "The workers are not keeping up. Add workers: docker compose up -d --scale worker=5"
+        labels:
+          severity: warning
+
+      # ---- DeadLetterGrowing -----------------------------------------------
+      # The dead-letter queue got bigger during the last 5 minutes.
+      - uid: quake-dead-letter-growing
+        title: DeadLetterGrowing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(delta(rabbitmq_queue_messages{queue="quake.batches.dead"}[5m])) or vector(0)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings: { mode: dropNN }
+              datasource: { type: __expr__, uid: __expr__ }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              datasource: { type: __expr__, uid: __expr__ }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Batches are ending up in the dead-letter queue"
+          description: "A batch failed 3 times. Look at the queue quake.batches.dead in RabbitMQ and at the worker logs."
+        labels:
+          severity: critical
