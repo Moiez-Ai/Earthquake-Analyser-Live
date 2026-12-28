@@ -6,8 +6,6 @@ Start everything with:
 
     docker compose up --build
 
-For full setup instructions (Docker setup, troubleshooting, and demo steps), see [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md).
-
 ## Quick start
 
 1. Install Docker (Docker Desktop on Windows/macOS, or Engine + Compose plugin on Linux).
